@@ -5,7 +5,8 @@ from signal_processor import Signal, write_signal_file, add_signals, subtract_si
     accumulate_signal, normalize_signal, generate_sin_cos, load_signal_file, quantize_signal_bits, quantize_signal_levels, \
     dft, idft, remove_dc_component, fft_ifft, moving_average, first_derivative, second_derivative, shift_signal, \
     fold_signal, fold_and_shift_signal, remove_dc_time_domain, convolve_signals, cross_correlation, auto_correlation, \
-    periodic_cross_correlation, time_delay_analysis
+    periodic_cross_correlation, time_delay_analysis, design_fir_filter, apply_fir_filter, upsample_signal, \
+    downsample_signal, resample_signal
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
@@ -262,6 +263,71 @@ class SignalProcessorGUI(tk.Tk):
                 text=text,
                 command=cmd,
                 bg='#c0392b',
+                fg='white',
+                font=('Arial', 9),
+                cursor='hand2',
+                relief=tk.FLAT,
+                padx=10,
+                pady=5
+            )
+            btn.pack(fill=tk.X, padx=10, pady=3)
+        
+        # Filtering Section (Task 8)
+        filter_section = tk.LabelFrame(
+            parent,
+            text=" FIR Filtering ",
+            font=('Arial', 10, 'bold'),
+            bg='#34495e',
+            fg='#ecf0f1',
+            bd=2
+        )
+        filter_section.pack(fill=tk.X, padx=10, pady=10)
+
+        filter_operations = [
+            ("🔽 Low-Pass Filter", self.perform_lowpass_filter),
+            ("🔼 High-Pass Filter", self.perform_highpass_filter),
+            ("📶 Band-Pass Filter", self.perform_bandpass_filter),
+            ("🚫 Band-Stop Filter", self.perform_bandstop_filter)
+        ]
+
+        for text, cmd in filter_operations:
+            btn = tk.Button(
+                filter_section,
+                text=text,
+                command=cmd,
+                bg='#16a085',
+                fg='white',
+                font=('Arial', 9),
+                cursor='hand2',
+                relief=tk.FLAT,
+                padx=10,
+                pady=5
+            )
+            btn.pack(fill=tk.X, padx=10, pady=3)
+        
+        # Resampling Section (Task 8)
+        resample_section = tk.LabelFrame(
+            parent,
+            text=" Resampling ",
+            font=('Arial', 10, 'bold'),
+            bg='#34495e',
+            fg='#ecf0f1',
+            bd=2
+        )
+        resample_section.pack(fill=tk.X, padx=10, pady=10)
+
+        resample_operations = [
+            ("⬆️ Upsample Signal", self.perform_upsample),
+            ("⬇️ Downsample Signal", self.perform_downsample),
+            ("↕️ Resample (Up+Down)", self.perform_resample)
+        ]
+
+        for text, cmd in resample_operations:
+            btn = tk.Button(
+                resample_section,
+                text=text,
+                command=cmd,
+                bg='#8e44ad',
                 fg='white',
                 font=('Arial', 9),
                 cursor='hand2',
@@ -2218,6 +2284,340 @@ class SignalProcessorGUI(tk.Tk):
             f"Time: {delay_time} seconds\n"
             f"(Ts = {sampling_period} s)"
         )
+    
+    # === FIR FILTERING OPERATIONS (TASK 8) ===
+    
+    def perform_lowpass_filter(self):
+        """Design and apply low-pass FIR filter"""
+        name, sig = self.select_signal("Select signal to filter (Low-Pass):")
+        if not sig:
+            return
+        
+        # Get filter specifications
+        fs = simpledialog.askfloat("Sampling Frequency", "Enter sampling frequency (Hz):")
+        if fs is None:
+            return
+        
+        fc = simpledialog.askfloat("Cutoff Frequency", "Enter cutoff frequency (Hz):")
+        if fc is None:
+            return
+        
+        transition_band = simpledialog.askfloat("Transition Band", "Enter transition band (Hz):")
+        if transition_band is None:
+            return
+        
+        stop_atten = simpledialog.askfloat("Stop Attenuation", "Enter stop band attenuation (dB):")
+        if stop_atten is None:
+            return
+        
+        self.write_to_console(f"Designing Low-Pass FIR filter for '{name}'...")
+        self.write_to_console(f"  Fs={fs} Hz, Fc={fc} Hz, TB={transition_band} Hz, δs={stop_atten} dB")
+        
+        # Design filter
+        filter_coeffs = design_fir_filter('Low pass', fs, stop_atten, fc=fc, transition_band=transition_band)
+        
+        # Save coefficients to file
+        coeff_file = filedialog.asksaveasfilename(
+            title="Save Filter Coefficients",
+            defaultextension=".txt",
+            filetypes=[("Text files", "*.txt")]
+        )
+        if coeff_file:
+            write_signal_file(filter_coeffs, coeff_file)
+            self.write_to_console(f"Filter coefficients saved to: {coeff_file}")
+        
+        # Apply filter
+        filtered = apply_fir_filter(sig, filter_coeffs)
+        filtered_name = f"{name}_LPF"
+        signal_storage[filtered_name] = filtered
+        
+        self.write_to_console(f"✓ Signal '{filtered_name}' created")
+        self.display_signal(filtered_name, filtered)
+    
+    def perform_highpass_filter(self):
+        """Design and apply high-pass FIR filter"""
+        name, sig = self.select_signal("Select signal to filter (High-Pass):")
+        if not sig:
+            return
+        
+        fs = simpledialog.askfloat("Sampling Frequency", "Enter sampling frequency (Hz):")
+        if fs is None:
+            return
+        
+        fc = simpledialog.askfloat("Cutoff Frequency", "Enter cutoff frequency (Hz):")
+        if fc is None:
+            return
+        
+        transition_band = simpledialog.askfloat("Transition Band", "Enter transition band (Hz):")
+        if transition_band is None:
+            return
+        
+        stop_atten = simpledialog.askfloat("Stop Attenuation", "Enter stop band attenuation (dB):")
+        if stop_atten is None:
+            return
+        
+        self.write_to_console(f"Designing High-Pass FIR filter for '{name}'...")
+        self.write_to_console(f"  Fs={fs} Hz, Fc={fc} Hz, TB={transition_band} Hz, δs={stop_atten} dB")
+        
+        # Design filter
+        filter_coeffs = design_fir_filter('High pass', fs, stop_atten, fc=fc, transition_band=transition_band)
+        
+        # Save coefficients
+        coeff_file = filedialog.asksaveasfilename(
+            title="Save Filter Coefficients",
+            defaultextension=".txt",
+            filetypes=[("Text files", "*.txt")]
+        )
+        if coeff_file:
+            write_signal_file(filter_coeffs, coeff_file)
+            self.write_to_console(f"Filter coefficients saved to: {coeff_file}")
+        
+        # Apply filter
+        filtered = apply_fir_filter(sig, filter_coeffs)
+        filtered_name = f"{name}_HPF"
+        signal_storage[filtered_name] = filtered
+        
+        self.write_to_console(f"✓ Signal '{filtered_name}' created")
+        self.display_signal(filtered_name, filtered)
+    
+    def perform_bandpass_filter(self):
+        """Design and apply band-pass FIR filter"""
+        name, sig = self.select_signal("Select signal to filter (Band-Pass):")
+        if not sig:
+            return
+        
+        fs = simpledialog.askfloat("Sampling Frequency", "Enter sampling frequency (Hz):")
+        if fs is None:
+            return
+        
+        f1 = simpledialog.askfloat("Lower Cutoff", "Enter lower cutoff frequency F1 (Hz):")
+        if f1 is None:
+            return
+        
+        f2 = simpledialog.askfloat("Upper Cutoff", "Enter upper cutoff frequency F2 (Hz):")
+        if f2 is None:
+            return
+        
+        transition_band = simpledialog.askfloat("Transition Band", "Enter transition band (Hz):")
+        if transition_band is None:
+            return
+        
+        stop_atten = simpledialog.askfloat("Stop Attenuation", "Enter stop band attenuation (dB):")
+        if stop_atten is None:
+            return
+        
+        self.write_to_console(f"Designing Band-Pass FIR filter for '{name}'...")
+        self.write_to_console(f"  Fs={fs} Hz, F1={f1} Hz, F2={f2} Hz, TB={transition_band} Hz, δs={stop_atten} dB")
+        
+        # Design filter
+        filter_coeffs = design_fir_filter('Band pass', fs, stop_atten, f1=f1, f2=f2, transition_band=transition_band)
+        
+        # Save coefficients
+        coeff_file = filedialog.asksaveasfilename(
+            title="Save Filter Coefficients",
+            defaultextension=".txt",
+            filetypes=[("Text files", "*.txt")]
+        )
+        if coeff_file:
+            write_signal_file(filter_coeffs, coeff_file)
+            self.write_to_console(f"Filter coefficients saved to: {coeff_file}")
+        
+        # Apply filter
+        filtered = apply_fir_filter(sig, filter_coeffs)
+        filtered_name = f"{name}_BPF"
+        signal_storage[filtered_name] = filtered
+        
+        self.write_to_console(f"✓ Signal '{filtered_name}' created")
+        self.display_signal(filtered_name, filtered)
+    
+    def perform_bandstop_filter(self):
+        """Design and apply band-stop FIR filter"""
+        name, sig = self.select_signal("Select signal to filter (Band-Stop):")
+        if not sig:
+            return
+        
+        fs = simpledialog.askfloat("Sampling Frequency", "Enter sampling frequency (Hz):")
+        if fs is None:
+            return
+        
+        f1 = simpledialog.askfloat("Lower Cutoff", "Enter lower cutoff frequency F1 (Hz):")
+        if f1 is None:
+            return
+        
+        f2 = simpledialog.askfloat("Upper Cutoff", "Enter upper cutoff frequency F2 (Hz):")
+        if f2 is None:
+            return
+        
+        transition_band = simpledialog.askfloat("Transition Band", "Enter transition band (Hz):")
+        if transition_band is None:
+            return
+        
+        stop_atten = simpledialog.askfloat("Stop Attenuation", "Enter stop band attenuation (dB):")
+        if stop_atten is None:
+            return
+        
+        self.write_to_console(f"Designing Band-Stop FIR filter for '{name}'...")
+        self.write_to_console(f"  Fs={fs} Hz, F1={f1} Hz, F2={f2} Hz, TB={transition_band} Hz, δs={stop_atten} dB")
+        
+        # Design filter
+        filter_coeffs = design_fir_filter('Band stop', fs, stop_atten, f1=f1, f2=f2, transition_band=transition_band)
+        
+        # Save coefficients
+        coeff_file = filedialog.asksaveasfilename(
+            title="Save Filter Coefficients",
+            defaultextension=".txt",
+            filetypes=[("Text files", "*.txt")]
+        )
+        if coeff_file:
+            write_signal_file(filter_coeffs, coeff_file)
+            self.write_to_console(f"Filter coefficients saved to: {coeff_file}")
+        
+        # Apply filter
+        filtered = apply_fir_filter(sig, filter_coeffs)
+        filtered_name = f"{name}_BSF"
+        signal_storage[filtered_name] = filtered
+        
+        self.write_to_console(f"✓ Signal '{filtered_name}' created")
+        self.display_signal(filtered_name, filtered)
+    
+    # === RESAMPLING OPERATIONS (TASK 8) ===
+    
+    def perform_upsample(self):
+        """Upsample signal with low-pass filtering"""
+        name, sig = self.select_signal("Select signal to upsample:")
+        if not sig:
+            return
+        
+        L = simpledialog.askinteger("Upsampling Factor", "Enter upsampling factor L:")
+        if L is None or L <= 0:
+            return
+        
+        # Get filter specs
+        fs = simpledialog.askfloat("Sampling Frequency", "Enter sampling frequency (Hz):")
+        if fs is None:
+            return
+        
+        fc = simpledialog.askfloat("Cutoff Frequency", "Enter low-pass cutoff frequency (Hz):")
+        if fc is None:
+            return
+        
+        transition_band = simpledialog.askfloat("Transition Band", "Enter transition band (Hz):")
+        if transition_band is None:
+            return
+        
+        stop_atten = simpledialog.askfloat("Stop Attenuation", "Enter stop band attenuation (dB):")
+        if stop_atten is None:
+            return
+        
+        self.write_to_console(f"Upsampling '{name}' by factor L={L}...")
+        
+        filter_specs = {
+            'fs': fs,
+            'fc': fc,
+            'transition_band': transition_band,
+            'stop_attenuation': stop_atten
+        }
+        
+        resampled = resample_signal(sig, L, 0, filter_specs)
+        resampled_name = f"{name}_up{L}"
+        signal_storage[resampled_name] = resampled
+        
+        self.write_to_console(f"✓ Signal '{resampled_name}' created")
+        self.display_signal(resampled_name, resampled)
+    
+    def perform_downsample(self):
+        """Downsample signal with low-pass filtering"""
+        name, sig = self.select_signal("Select signal to downsample:")
+        if not sig:
+            return
+        
+        M = simpledialog.askinteger("Downsampling Factor", "Enter downsampling factor M:")
+        if M is None or M <= 0:
+            return
+        
+        # Get filter specs
+        fs = simpledialog.askfloat("Sampling Frequency", "Enter sampling frequency (Hz):")
+        if fs is None:
+            return
+        
+        fc = simpledialog.askfloat("Cutoff Frequency", "Enter low-pass cutoff frequency (Hz):")
+        if fc is None:
+            return
+        
+        transition_band = simpledialog.askfloat("Transition Band", "Enter transition band (Hz):")
+        if transition_band is None:
+            return
+        
+        stop_atten = simpledialog.askfloat("Stop Attenuation", "Enter stop band attenuation (dB):")
+        if stop_atten is None:
+            return
+        
+        self.write_to_console(f"Downsampling '{name}' by factor M={M}...")
+        
+        filter_specs = {
+            'fs': fs,
+            'fc': fc,
+            'transition_band': transition_band,
+            'stop_attenuation': stop_atten
+        }
+        
+        resampled = resample_signal(sig, 0, M, filter_specs)
+        resampled_name = f"{name}_down{M}"
+        signal_storage[resampled_name] = resampled
+        
+        self.write_to_console(f"✓ Signal '{resampled_name}' created")
+        self.display_signal(resampled_name, resampled)
+    
+    def perform_resample(self):
+        """Resample signal (upsample + filter + downsample)"""
+        name, sig = self.select_signal("Select signal to resample:")
+        if not sig:
+            return
+        
+        L = simpledialog.askinteger("Upsampling Factor", "Enter upsampling factor L:")
+        if L is None or L < 0:
+            return
+        
+        M = simpledialog.askinteger("Downsampling Factor", "Enter downsampling factor M:")
+        if M is None or M < 0:
+            return
+        
+        if L == 0 and M == 0:
+            messagebox.showerror("Error", "Both L and M cannot be zero!")
+            return
+        
+        # Get filter specs
+        fs = simpledialog.askfloat("Sampling Frequency", "Enter sampling frequency (Hz):")
+        if fs is None:
+            return
+        
+        fc = simpledialog.askfloat("Cutoff Frequency", "Enter low-pass cutoff frequency (Hz):")
+        if fc is None:
+            return
+        
+        transition_band = simpledialog.askfloat("Transition Band", "Enter transition band (Hz):")
+        if transition_band is None:
+            return
+        
+        stop_atten = simpledialog.askfloat("Stop Attenuation", "Enter stop band attenuation (dB):")
+        if stop_atten is None:
+            return
+        
+        self.write_to_console(f"Resampling '{name}' with L={L}, M={M}...")
+        
+        filter_specs = {
+            'fs': fs,
+            'fc': fc,
+            'transition_band': transition_band,
+            'stop_attenuation': stop_atten
+        }
+        
+        resampled = resample_signal(sig, L, M, filter_specs)
+        resampled_name = f"{name}_resample_L{L}_M{M}"
+        signal_storage[resampled_name] = resampled
+        
+        self.write_to_console(f"✓ Signal '{resampled_name}' created")
+        self.display_signal(resampled_name, resampled)
 
 
 

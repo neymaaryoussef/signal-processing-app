@@ -1008,3 +1008,401 @@ def time_delay_analysis(signal1, signal2, sampling_period):
     delay_time = delay_samples * sampling_period
     
     return delay_samples, delay_time
+
+
+# ==================== TASK 8: FIR FILTERING AND RESAMPLING ====================
+
+def select_window_type(stop_attenuation):
+    """
+    Select appropriate window type based on stop band attenuation
+    
+    Args:
+        stop_attenuation: Stop band attenuation in dB
+    
+    Returns:
+        tuple: (window_type_name, delta_f_coefficient)
+            delta_f_coefficient is used to compute N: N = delta_f_coef / (transition_band/fs)
+    """
+    if stop_attenuation <= 21:
+        return "Rectangular", 0.9
+    elif stop_attenuation <= 44:
+        return "Hanning", 3.1
+    elif stop_attenuation <= 53:
+        return "Hamming", 3.3
+    else:  # stop_attenuation > 53
+        return "Blackman", 5.5
+
+
+def compute_window(window_type, N):
+    """
+    Compute window function w(n) manually
+    
+    Args:
+        window_type: Type of window ('Rectangular', 'Hanning', 'Hamming', 'Blackman')
+        N: Filter order (number of coefficients)
+    
+    Returns:
+        list: Window coefficients
+    """
+    import math
+    
+    window = []
+    
+    for n in range(N):
+        if window_type == "Rectangular":
+            w_n = 1.0
+        elif window_type == "Hanning":
+            w_n = 0.5 - 0.5 * math.cos(2 * math.pi * n / (N - 1))
+        elif window_type == "Hamming":
+            w_n = 0.54 - 0.46 * math.cos(2 * math.pi * n / (N - 1))
+        elif window_type == "Blackman":
+            w_n = 0.42 - 0.5 * math.cos(2 * math.pi * n / (N - 1)) + 0.08 * math.cos(4 * math.pi * n / (N - 1))
+        else:
+            w_n = 1.0
+        
+        window.append(w_n)
+    
+    return window
+
+
+def compute_ideal_lowpass(fc_normalized, N):
+    """
+    Compute ideal low-pass filter impulse response hd(n)
+    
+    Args:
+        fc_normalized: Normalized cutoff frequency (fc/fs)
+        N: Filter order
+    
+    Returns:
+        list: Ideal impulse response
+    """
+    import math
+    
+    hd = []
+    center = (N - 1) / 2.0
+    
+    for n in range(N):
+        if n == center:
+            hd_n = 2 * fc_normalized
+        else:
+            hd_n = 2 * fc_normalized * (math.sin(2 * math.pi * fc_normalized * (n - center)) / 
+                                        (2 * math.pi * fc_normalized * (n - center)))
+        hd.append(hd_n)
+    
+    return hd
+
+
+def compute_ideal_highpass(fc_normalized, N):
+    """
+    Compute ideal high-pass filter impulse response hd(n)
+    High-pass = delta(n) - low-pass
+    
+    Args:
+        fc_normalized: Normalized cutoff frequency
+        N: Filter order
+    
+    Returns:
+        list: Ideal impulse response
+    """
+    # Get low-pass response
+    hd_lp = compute_ideal_lowpass(fc_normalized, N)
+    
+    # High-pass = delta(n) - low-pass
+    hd_hp = []
+    center = (N - 1) / 2.0
+    
+    for n in range(N):
+        if n == center:
+            hd_hp.append(1.0 - hd_lp[n])
+        else:
+            hd_hp.append(-hd_lp[n])
+    
+    return hd_hp
+
+
+def compute_ideal_bandpass(f1_normalized, f2_normalized, N):
+    """
+    Compute ideal band-pass filter impulse response hd(n)
+    Band-pass = low-pass(f2) - low-pass(f1)
+    
+    Args:
+        f1_normalized: Normalized lower cutoff frequency
+        f2_normalized: Normalized upper cutoff frequency
+        N: Filter order
+    
+    Returns:
+        list: Ideal impulse response
+    """
+    hd_lp1 = compute_ideal_lowpass(f1_normalized, N)
+    hd_lp2 = compute_ideal_lowpass(f2_normalized, N)
+    
+    # Band-pass = lp2 - lp1
+    hd_bp = [hd_lp2[i] - hd_lp1[i] for i in range(N)]
+    
+    return hd_bp
+
+
+def compute_ideal_bandstop(f1_normalized, f2_normalized, N):
+    """
+    Compute ideal band-stop filter impulse response hd(n)
+    Band-stop = delta(n) - band-pass
+    
+    Args:
+        f1_normalized: Normalized lower cutoff frequency
+        f2_normalized: Normalized upper cutoff frequency
+        N: Filter order
+    
+    Returns:
+        list: Ideal impulse response
+    """
+    hd_bp = compute_ideal_bandpass(f1_normalized, f2_normalized, N)
+    
+    # Band-stop = delta(n) - band-pass
+    hd_bs = []
+    center = (N - 1) / 2.0
+    
+    for n in range(N):
+        if n == center:
+            hd_bs.append(1.0 - hd_bp[n])
+        else:
+            hd_bs.append(-hd_bp[n])
+    
+    return hd_bs
+
+
+def design_fir_filter(filter_type, fs, stop_attenuation, fc=None, f1=None, f2=None, transition_band=None):
+    """
+    Design FIR filter using window method
+    
+    Args:
+        filter_type: 'Low pass', 'High pass', 'Band pass', or 'Band stop'
+        fs: Sampling frequency
+        stop_attenuation: Stop band attenuation in dB
+        fc: Cutoff frequency (for low/high pass)
+        f1: Lower cutoff frequency (for band pass/stop)
+        f2: Upper cutoff frequency (for band pass/stop)
+        transition_band: Transition band width
+    
+    Returns:
+        Signal object containing filter coefficients h(n)
+    """
+    import math
+    
+    # Select window type based on stop attenuation
+    window_type, delta_f_coef = select_window_type(stop_attenuation)
+    
+    # Compute N (must be odd for Type I filter)
+    N = int(delta_f_coef * fs / transition_band)
+    if N % 2 == 0:
+        N += 1
+    
+    # Adjust frequencies using half transition band (window method requirement)
+    if filter_type.lower() in ['low pass', 'lowpass']:
+        fc_adjusted = fc + (transition_band / 2)
+        fc_normalized = fc_adjusted / fs
+        hd = compute_ideal_lowpass(fc_normalized, N)
+    
+    elif filter_type.lower() in ['high pass', 'highpass']:
+        fc_adjusted = fc - (transition_band / 2)
+        fc_normalized = fc_adjusted / fs
+        hd = compute_ideal_highpass(fc_normalized, N)
+    
+    elif filter_type.lower() in ['band pass', 'bandpass']:
+        f1_adjusted = f1 - (transition_band / 2)
+        f2_adjusted = f2 + (transition_band / 2)
+        f1_normalized = f1_adjusted / fs
+        f2_normalized = f2_adjusted / fs
+        hd = compute_ideal_bandpass(f1_normalized, f2_normalized, N)
+    
+    elif filter_type.lower() in ['band stop', 'bandstop']:
+        f1_adjusted = f1 + (transition_band / 2)
+        f2_adjusted = f2 - (transition_band / 2)
+        f1_normalized = f1_adjusted / fs
+        f2_normalized = f2_adjusted / fs
+        hd = compute_ideal_bandstop(f1_normalized, f2_normalized, N)
+    
+    else:
+        raise ValueError(f"Unknown filter type: {filter_type}")
+    
+    # Compute window
+    window = compute_window(window_type, N)
+    
+    # Apply window: h(n) = hd(n) * w(n)
+    h = [hd[i] * window[i] for i in range(N)]
+    
+    # Create Signal object with filter coefficients
+    # Indices centered around 0 for symmetric filter
+    result_signal = Signal()
+    result_signal.N1 = N
+    result_signal.samples = {}
+    
+    center = (N - 1) // 2
+    for i in range(N):
+        idx = i - center
+        result_signal.samples[idx] = [h[i]]
+    
+    result_signal.is_periodic = False
+    
+    return result_signal
+
+
+def apply_fir_filter(signal, filter_coeffs):
+    """
+    Apply FIR filter to signal using convolution
+    
+    Args:
+        signal: Input Signal object
+        filter_coeffs: Filter coefficients (Signal object)
+    
+    Returns:
+        Filtered Signal object
+    """
+    return convolve_signals(signal, filter_coeffs)
+
+
+def upsample_signal(signal, L):
+    """
+    Upsample signal by factor L (insert L-1 zeros between samples)
+    
+    Args:
+        signal: Input Signal object
+        L: Upsampling factor
+    
+    Returns:
+        Upsampled Signal object
+    """
+    if L <= 0:
+        raise ValueError("Upsampling factor L must be positive")
+    
+    if L == 1:
+        return signal
+    
+    # Get sorted samples
+    indices = sorted(signal.samples.keys())
+    samples = [signal.samples[i][0] for i in indices]
+    
+    # Create upsampled signal
+    upsampled = []
+    for i, sample in enumerate(samples):
+        upsampled.append(sample)
+        # Insert L-1 zeros after each sample (except the last)
+        if i < len(samples) - 1:
+            for _ in range(L - 1):
+                upsampled.append(0.0)
+    
+    # Create result signal
+    result_signal = Signal()
+    result_signal.N1 = len(upsampled)
+    result_signal.samples = {i: [upsampled[i]] for i in range(len(upsampled))}
+    result_signal.is_periodic = signal.is_periodic if hasattr(signal, 'is_periodic') else False
+    
+    return result_signal
+
+
+def downsample_signal(signal, M):
+    """
+    Downsample signal by factor M (keep every M-th sample)
+    
+    Args:
+        signal: Input Signal object
+        M: Downsampling factor
+    
+    Returns:
+        Downsampled Signal object
+    """
+    if M <= 0:
+        raise ValueError("Downsampling factor M must be positive")
+    
+    if M == 1:
+        return signal
+    
+    # Get sorted samples
+    indices = sorted(signal.samples.keys())
+    samples = [signal.samples[i][0] for i in indices]
+    
+    # Downsample: keep every M-th sample
+    downsampled = [samples[i] for i in range(0, len(samples), M)]
+    
+    # Create result signal
+    result_signal = Signal()
+    result_signal.N1 = len(downsampled)
+    result_signal.samples = {i: [downsampled[i]] for i in range(len(downsampled))}
+    result_signal.is_periodic = signal.is_periodic if hasattr(signal, 'is_periodic') else False
+    
+    return result_signal
+
+
+def resample_signal(signal, L, M, filter_specs):
+    """
+    Resample signal with interpolation factor L and decimation factor M
+    
+    Args:
+        signal: Input Signal object
+        L: Upsampling (interpolation) factor (0 means no upsampling)
+        M: Downsampling (decimation) factor (0 means no downsampling)
+        filter_specs: Dictionary with filter specifications
+                     {'fs', 'stop_attenuation', 'fc', 'transition_band'}
+    
+    Returns:
+        Resampled Signal object
+    
+    Cases:
+        - M=0, L≠0: Upsample by L, then apply low-pass filter
+        - M≠0, L=0: Apply low-pass filter, then downsample by M
+        - M≠0, L≠0: Upsample by L, apply low-pass filter, then downsample by M
+        - M=0, L=0: Error
+    """
+    if L == 0 and M == 0:
+        raise ValueError("Both L and M cannot be zero")
+    
+    result = signal
+    
+    # Case 1: Upsampling only (L ≠ 0, M = 0)
+    if L != 0 and M == 0:
+        # Upsample first
+        result = upsample_signal(result, L)
+        
+        # Design and apply low-pass filter
+        lpf = design_fir_filter(
+            'Low pass',
+            filter_specs['fs'],
+            filter_specs['stop_attenuation'],
+            fc=filter_specs['fc'],
+            transition_band=filter_specs['transition_band']
+        )
+        result = apply_fir_filter(result, lpf)
+    
+    # Case 2: Downsampling only (M ≠ 0, L = 0)
+    elif M != 0 and L == 0:
+        # Apply low-pass filter first
+        lpf = design_fir_filter(
+            'Low pass',
+            filter_specs['fs'],
+            filter_specs['stop_attenuation'],
+            fc=filter_specs['fc'],
+            transition_band=filter_specs['transition_band']
+        )
+        result = apply_fir_filter(result, lpf)
+        
+        # Downsample
+        result = downsample_signal(result, M)
+    
+    # Case 3: Both upsampling and downsampling (M ≠ 0, L ≠ 0)
+    elif M != 0 and L != 0:
+        # Upsample first
+        result = upsample_signal(result, L)
+        
+        # Apply low-pass filter
+        lpf = design_fir_filter(
+            'Low pass',
+            filter_specs['fs'],
+            filter_specs['stop_attenuation'],
+            fc=filter_specs['fc'],
+            transition_band=filter_specs['transition_band']
+        )
+        result = apply_fir_filter(result, lpf)
+        
+        # Downsample
+        result = downsample_signal(result, M)
+    
+    return result
